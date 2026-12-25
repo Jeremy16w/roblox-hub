@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roblox Hub</title>
+<style>
+body{margin:0;background:#111318;color:#eee;font:14px system-ui,sans-serif}
+header{position:sticky;top:0;background:#111318;padding:12px 16px}
+input,button{font:inherit;color:inherit;background:#222630;border:0;border-radius:8px;padding:8px 12px}
+button{cursor:pointer}input{width:min(420px,90%)}
+#pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.on,.play{background:#2f6fed}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;padding:16px}
+.card{background:#1a1d25;border-radius:10px;overflow:hidden;cursor:pointer}
+.art{aspect-ratio:16/9;width:100%;object-fit:cover;background:#2a2f3b;display:block}
+.info{padding:8px 10px}.row{display:flex;gap:6px;margin-top:8px}small{color:#9aa}
+dialog{background:#1a1d25;color:#eee;border:0;border-radius:12px;width:min(640px,92vw);padding:0}
+dialog p{white-space:pre-wrap}
+</style></head><body>
+<header><input id="q" placeholder="Search games (press /)"><div id="pills"></div></header>
+<main id="grid"></main><dialog id="dlg"></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+let games=[],data={},genre="All",favs=[];
+try{favs=JSON.parse(localStorage.getItem("roblox_hub_favorites_v1"))||[]}catch{}
+const key=g=>g.g+"|"+g.n, num=n=>Intl.NumberFormat("en",{notation:"compact"}).format(n);
+const stats=d=>d.playing==null?"No stats yet":num(d.playing)+" playing · "+num(d.visits)+" visits";
+const art=d=>d.img?el("img",{className:"art",src:d.img,loading:"lazy",alt:""}):el("div",{className:"art"});
+function buttons(g){
+  const play=el("button",{className:"play",textContent:g.p>0?"▶ Play":"Missing ID",disabled:!(g.p>0)});
+  play.onclick=e=>{e.stopPropagation();location.href="roblox://experiences/start?placeId="+g.p};
+  const fav=el("button",{textContent:favs.includes(key(g))?"★":"☆",title:"Favorite"});
+  fav.onclick=e=>{e.stopPropagation();const k=key(g);
+    favs=favs.includes(k)?favs.filter(x=>x!==k):[...favs,k];
+    try{localStorage.setItem("roblox_hub_favorites_v1",JSON.stringify(favs))}catch{}
+    fav.textContent=favs.includes(k)?"★":"☆";if(genre==="Favorites")render()};
+  return el("div",{className:"row"},play,fav);
+}
+function open_(g){
+  const d=data[g.p]||{}, close=el("button",{textContent:"Close"});
+  close.onclick=()=>$("#dlg").close();
+  const info=el("div",{className:"info"},el("h2",{textContent:g.n}),
+    el("small",{textContent:(d.by?"By "+d.by+" · ":"")+stats(d)+(d.max?" · "+d.max+" per server":"")}),
+    buttons(g),el("p",{textContent:d.desc||""}));
+  if(g.p>0)info.append(el("a",{href:"https://www.roblox.com/games/"+g.p,target:"_blank",textContent:"Roblox page ",style:"color:#8ab4ff"}));
+  info.append(close);
+  $("#dlg").replaceChildren(art(d),info);$("#dlg").showModal();
+}
+function render(){
+  const q=$("#q").value.toLowerCase();
+  const list=games.filter(g=>(genre==="All"||genre===g.g||genre==="Favorites"&&favs.includes(key(g)))
+    &&(g.n+" "+g.g+" "+g.p).toLowerCase().includes(q));
+  $("#grid").replaceChildren(...list.map(g=>{const d=data[g.p]||{};
+    const c=el("div",{className:"card"},art(d),el("div",{className:"info"},el("b",{textContent:g.n}),el("br"),el("small",{textContent:g.g+" · "+stats(d)}),buttons(g)));
+    c.onclick=()=>open_(g);return c}));
+}
+function pills(){
+  $("#pills").replaceChildren(...["All","Favorites",...new Set(games.map(g=>g.g))].map(n=>{
+    const b=el("button",{textContent:n,className:n===genre?"on":""});
+    b.onclick=()=>{genre=n;pills();render()};return b}));
+}
+$("#q").oninput=render;
+addEventListener("keydown",e=>{if(e.key==="/"&&document.activeElement!==$("#q")){e.preventDefault();$("#q").focus()}});
+(async()=>{
+  try{games=await(await fetch("games.json")).json()}catch{$("#grid").textContent="Could not load games.json";return}
+  try{data=await(await fetch("data.json",{cache:"no-cache"})).json()}catch{}
+  pills();render();
+})();
+</script></body></html>
