@@ -7,15 +7,21 @@ header{position:sticky;top:0;background:#111318;padding:12px 16px}
 input,button{font:inherit;color:inherit;background:#222630;border:0;border-radius:8px;padding:8px 12px}
 button{cursor:pointer}input{width:min(420px,90%)}
 #pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.on,.play{background:#2f6fed}
-#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;padding:16px}
 .card{background:#1a1d25;border-radius:10px;overflow:hidden;cursor:pointer}
 .art{aspect-ratio:16/9;width:100%;object-fit:cover;background:#2a2f3b;display:block}
 .info{padding:8px 10px}.row{display:flex;gap:6px;margin-top:8px}small{color:#9aa}
 dialog{background:#1a1d25;color:#eee;border:0;border-radius:12px;width:min(640px,92vw);padding:0}
 dialog p{white-space:pre-wrap}
+body{padding-left:190px}nav{position:fixed;inset:0 auto 0 0;width:166px;overflow:auto;background:#171a21;padding:12px;display:flex;flex-direction:column;gap:4px}
+nav button{text-align:left}h3{margin:18px 16px 0;display:flex;justify-content:space-between;align-items:center}
+.strip{display:flex;gap:12px;overflow-x:auto;padding:10px 16px}.strip .card{flex:0 0 230px}
+dialog{max-height:90vh}.x{position:sticky;top:8px;float:right;margin:8px 8px -48px;z-index:2;background:#d93636}
+.info input,.info select{margin:4px 0;width:100%;box-sizing:border-box;background:#2a2f3b;color:#eee;border:0;border-radius:8px;padding:8px}
+.srv{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid #333}
 </style></head><body>
-<header><input id="q" placeholder="Search games (press /)"><div id="pills"></div></header>
-<main id="grid"></main><dialog id="dlg"></dialog>
+<nav id="side"></nav><header><input id="q" placeholder="Search games (press /)"> <button id="hide"></button> <button id="add">+ Add game</button> <button id="link">Join by link</button></header>
+<main id="main"></main><dialog id="dlg"></dialog>
 <script>
 const $=s=>document.querySelector(s);
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
@@ -26,42 +32,111 @@ const stats=d=>d.playing==null?"No stats yet":num(d.playing)+" playing · "+num(
 const art=d=>d.img?el("img",{className:"art",src:d.img,loading:"lazy",alt:""}):el("div",{className:"art"});
 function buttons(g){
   const play=el("button",{className:"play",textContent:g.p>0?"▶ Play":"Missing ID",disabled:!(g.p>0)});
-  play.onclick=e=>{e.stopPropagation();location.href="roblox://experiences/start?placeId="+g.p};
+  play.onclick=e=>{e.stopPropagation();recent=[key(g),...recent.filter(x=>x!==key(g))].slice(0,12);save("hub_recent",recent);launch("placeId="+g.p)};
   const fav=el("button",{textContent:favs.includes(key(g))?"★":"☆",title:"Favorite"});
   fav.onclick=e=>{e.stopPropagation();const k=key(g);
     favs=favs.includes(k)?favs.filter(x=>x!==k):[...favs,k];
     try{localStorage.setItem("roblox_hub_favorites_v1",JSON.stringify(favs))}catch{}
-    fav.textContent=favs.includes(k)?"★":"☆";if(genre==="Favorites")render()};
+    fav.textContent=favs.includes(k)?"★":"☆";render()};
   return el("div",{className:"row"},play,fav);
 }
+const load=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let hide=load("hub_hide",false),recent=load("hub_recent",[]),current=null;
+const btn=(t,f,c="")=>el("button",{textContent:t,className:c,onclick:f});
+function launch(q){location.href="roblox://experiences/start?"+q}
+function modal(top,...kids){
+  $("#dlg").replaceChildren(btn("✕",()=>$("#dlg").close(),"x"),...(top?[top]:[]),el("div",{className:"info"},...kids));
+  if(!$("#dlg").open)$("#dlg").showModal();$("#dlg").scrollTop=0;
+}
+let servers=[];const sort=el("select"),notFull=el("input",{type:"checkbox",style:"width:auto"}),list=el("div");
+for(const [v,t] of [["playing","Most players"],["few","Fewest players"],["ping","Lowest ping"],["fps","Highest FPS"]])sort.append(el("option",{value:v,textContent:t}));
+function drawServers(){
+  const s=sort.value,rows=servers.filter(x=>!notFull.checked||x.playing<x.maxPlayers)
+    .sort((a,b)=>s==="ping"?(a.ping??1e9)-(b.ping??1e9):s==="few"?a.playing-b.playing:(b[s]||0)-(a[s]||0));
+  list.replaceChildren(...rows.map(x=>el("div",{className:"srv"},
+    el("span",{textContent:`${x.playing||0}/${x.maxPlayers} players · ping ${x.ping??"?"} · FPS ${Math.round(x.fps||0)}`}),
+    btn("Join",()=>launch("placeId="+current+"&gameInstanceId="+x.id),"play"))));
+}
+sort.onchange=notFull.onchange=drawServers;
+function getServers(){
+  if(!document.documentElement.dataset.helper){list.textContent="Install the server helper (hub.user.js) to see servers.";return}
+  list.textContent="Loading servers…";postMessage({hub:"servers",place:current},location.origin);
+}
+addEventListener("message",e=>{
+  if(e.source!==window||e.data?.hub!=="result"||e.data.place!==current)return;
+  if(e.data.error){list.textContent=e.data.error;return}
+  servers=e.data.servers;drawServers();if(!servers.length)list.textContent="No public servers found.";
+});
 function open_(g){
-  const d=data[g.p]||{}, close=el("button",{textContent:"Close"});
-  close.onclick=()=>$("#dlg").close();
-  const info=el("div",{className:"info"},el("h2",{textContent:g.n}),
-    el("small",{textContent:(d.by?"By "+d.by+" · ":"")+stats(d)+(d.max?" · "+d.max+" per server":"")}),
-    buttons(g),el("p",{textContent:d.desc||""}));
-  if(g.p>0)info.append(el("a",{href:"https://www.roblox.com/games/"+g.p,target:"_blank",textContent:"Roblox page ",style:"color:#8ab4ff"}));
-  info.append(close);
-  $("#dlg").replaceChildren(art(d),info);$("#dlg").showModal();
+  const d=data[g.p]||{};current=g.p;servers=[];list.replaceChildren();
+  const kids=[el("h2",{textContent:g.n}),el("small",{textContent:(d.by?"By "+d.by+" · ":"")+stats(d)}),buttons(g),el("p",{textContent:d.desc||""})];
+  if(g.p>0)kids.push(el("a",{href:"https://www.roblox.com/games/"+g.p,target:"_blank",textContent:"Roblox page",style:"color:#8ab4ff"}),
+    el("h3",{textContent:"Servers",style:"margin:16px 0 4px"}),btn("Load / refresh",getServers),sort,el("label",{},notFull," Hide full servers"),list);
+  modal(art(d),...kids);
 }
+function card(g){const d=data[g.p]||{};
+  const c=el("div",{className:"card"},art(d),el("div",{className:"info"},el("b",{textContent:g.n}),el("br"),el("small",{textContent:stats(d)}),buttons(g)));
+  c.onclick=()=>open_(g);return c}
 function render(){
-  const q=$("#q").value.toLowerCase();
-  const list=games.filter(g=>(genre==="All"||genre===g.g||genre==="Favorites"&&favs.includes(key(g)))
-    &&(g.n+" "+g.g+" "+g.p).toLowerCase().includes(q));
-  $("#grid").replaceChildren(...list.map(g=>{const d=data[g.p]||{};
-    const c=el("div",{className:"card"},art(d),el("div",{className:"info"},el("b",{textContent:g.n}),el("br"),el("small",{textContent:g.g+" · "+stats(d)}),buttons(g)));
-    c.onclick=()=>open_(g);return c}));
+  const q=$("#q").value.toLowerCase(),genres=[...new Set(games.map(g=>g.g))];
+  const ok=g=>{const d=data[g.p]||{};return(!hide||g.p>0&&d.img&&d.visits!==0)&&(g.n+" "+g.g+" "+g.p).toLowerCase().includes(q)};
+  const all=games.filter(ok),favList=all.filter(g=>favs.includes(key(g))),recList=recent.map(k=>all.find(g=>key(g)===k)).filter(Boolean);
+  const go=n=>{genre=n;$("#q").value="";render();scrollTo(0,0)};
+  $("#side").replaceChildren(...["All","Favorites","Recent",...genres].map(n=>btn(n==="All"?"Home":n,()=>go(n),n===genre?"on":"")));
+  $("#hide").textContent=hide?"Show all games":"Hide broken games";
+  const grid=l=>el("div",{className:"grid"},...l.map(card));
+  if(q){$("#main").replaceChildren(grid(all));return}
+  if(genre!=="All"){$("#main").replaceChildren(el("h3",{textContent:genre}),grid(genre==="Favorites"?favList:genre==="Recent"?recList:all.filter(g=>g.g===genre)));return}
+  $("#main").replaceChildren(...[["Recent",recList],["Favorites",favList],...genres.map(n=>[n,all.filter(g=>g.g===n)])]
+    .filter(x=>x[1].length).flatMap(([n,l])=>[el("h3",{},n,btn("See all",()=>go(n))),el("div",{className:"strip"},...l.map(card))]));
 }
-function pills(){
-  $("#pills").replaceChildren(...["All","Favorites",...new Set(games.map(g=>g.g))].map(n=>{
-    const b=el("button",{textContent:n,className:n===genre?"on":""});
-    b.onclick=()=>{genre=n;pills();render()};return b}));
+$("#hide").onclick=()=>{hide=!hide;save("hub_hide",hide);render()};
+$("#link").onclick=()=>{
+  const i=el("input",{placeholder:"Paste an invite or private server link"}),msg=el("p");
+  modal(null,el("h2",{textContent:"Join by link"}),i,btn("Join",()=>{
+    let u;try{u=new URL(i.value.trim())}catch{}
+    const p=u&&u.pathname.match(/games\/(\d+)/),code=u?.searchParams.get("privateServerLinkCode"),share=u?.searchParams.get("code");
+    if(!u||!/(^|\.)roblox\.com$/.test(u.hostname))msg.textContent="That isn't a roblox.com link.";
+    else if(p)launch("placeId="+p[1]+(code?"&linkCode="+encodeURIComponent(code):""));
+    else if(share)location.href="roblox://navigation/share_links?code="+encodeURIComponent(share)+"&type="+encodeURIComponent(u.searchParams.get("type")||"Server");
+    else msg.textContent="I can't read that link.";
+  },"play"),msg);
+};
+const API="https://api.github.com/repos/Jeremy16w/roblox-hub/contents/games.json";
+async function publish(game,token){
+  const h={Authorization:"Bearer "+token};
+  const r=await fetch(API,{headers:h,cache:"no-store"});if(!r.ok)throw r.status;
+  const f=await r.json();
+  const arr=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g,"")),c=>c.charCodeAt(0))));
+  arr.push(game);
+  const text="[\n"+arr.map(x=>JSON.stringify(x)).join(",\n")+"\n]\n";
+  const content=btoa(Array.from(new TextEncoder().encode(text),b=>String.fromCharCode(b)).join(""));
+  const w=await fetch(API,{method:"PUT",headers:h,body:JSON.stringify({message:"Add "+game.n,content,sha:f.sha})});
+  if(!w.ok)throw w.status;
 }
+$("#add").onclick=()=>{
+  const n=el("input",{placeholder:"Game name"}),id=el("input",{placeholder:"Game link or place ID"}),
+    g=el("select",{},...[...new Set(games.map(x=>x.g))].map(x=>el("option",{textContent:x}))),
+    t=el("input",{type:"password",placeholder:"GitHub token (to share with everyone)",value:load("hub_token","")}),msg=el("p");
+  modal(null,el("h2",{textContent:"Add game"}),n,id,g,t,btn("Add",async()=>{
+    const m=id.value.trim().match(/games\/(\d+)|^(\d+)$/),game={n:n.value.trim(),p:m?Number(m[1]||m[2]):0,g:g.value};
+    if(!game.n||!game.p){msg.textContent="Enter a name and a valid link or ID.";return}
+    if(games.some(x=>key(x)===key(game))){msg.textContent="That name is already in this section. Edit games.json to change its ID.";return}
+    const token=t.value.trim();
+    try{
+      if(token){msg.textContent="Saving…";await publish(game,token);save("hub_token",token)}
+      else save("hub_extra",[...load("hub_extra",[]),game]);
+      games.push(game);render();msg.textContent=token?"Saved for everyone. Cover appears in a few minutes.":"Saved on this PC only.";
+    }catch(e){msg.textContent="Could not save (error "+e+"). Check the token."}
+  },"play"),msg);
+};
 $("#q").oninput=render;
 addEventListener("keydown",e=>{if(e.key==="/"&&document.activeElement!==$("#q")){e.preventDefault();$("#q").focus()}});
 (async()=>{
   try{games=await(await fetch("games.json")).json()}catch{$("#grid").textContent="Could not load games.json";return}
+  for(const x of load("hub_extra",[]))if(!games.some(y=>key(y)===key(x)))games.push(x);
   try{data=await(await fetch("data.json",{cache:"no-cache"})).json()}catch{}
-  pills();render();
+  render();
 })();
 </script></body></html>
